@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File,
 from fastapi.responses import FileResponse
 
 from app.api.dependencies import get_db, get_current_active_user
+from app.core.config import settings
 from app.core.security import decode_access_token
 from app.services.ingestion import ingestion_service
 from app.services.vector_store import vector_store
@@ -41,7 +42,7 @@ async def upload_document(
     # Generate document ID and record
     doc_id = ObjectId()
     
-    # Read file content to get size and prepare background task
+   
     file_bytes = await file.read()
     file_size = len(file_bytes)
     
@@ -139,23 +140,33 @@ async def get_document_pdf(
 
     pdf_path = doc.get("pdf_storage_path")
     if not pdf_path:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="PDF representation not found."
-        )
-    
-    # Handle both relative and absolute paths
-    if not os.path.isabs(pdf_path):
-        # Resolve relative paths against the backend working directory (parent of uploads/)
-        from app.core.config import settings
-        backend_root = os.path.dirname(settings.UPLOAD_DIR)
-        pdf_path = os.path.join(backend_root, pdf_path)
+        # Check standard upload location for pdf or original
+        candidate_pdf = os.path.join(settings.UPLOAD_DIR, "pdf", f"{doc_id}.pdf")
+        candidate_orig = os.path.join(settings.UPLOAD_DIR, "original", f"{doc_id}.pdf")
+        if os.path.exists(candidate_pdf):
+            pdf_path = candidate_pdf
+        elif os.path.exists(candidate_orig):
+            pdf_path = candidate_orig
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="PDF representation not found."
+            )
+    else:
+        # Handle both relative and absolute paths
+        if not os.path.isabs(pdf_path):
+            backend_root = os.path.dirname(settings.UPLOAD_DIR)
+            pdf_path = os.path.join(backend_root, pdf_path)
 
-    if not os.path.exists(pdf_path):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="PDF representation not found."
-        )
+        if not os.path.exists(pdf_path):
+            candidate_pdf = os.path.join(settings.UPLOAD_DIR, "pdf", f"{doc_id}.pdf")
+            if os.path.exists(candidate_pdf):
+                pdf_path = candidate_pdf
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="PDF representation not found."
+                )
 
     return FileResponse(
         pdf_path,

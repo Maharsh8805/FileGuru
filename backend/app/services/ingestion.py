@@ -17,7 +17,6 @@ from app.services.vector_store import vector_store
 
 logger = logging.getLogger(__name__)
 
-# Lazy loading of embedding model to speed up application boot
 _embedding_model = None
 
 def get_embedding_model() -> SentenceTransformer:
@@ -30,7 +29,7 @@ def get_embedding_model() -> SentenceTransformer:
 
 def get_embedding_sync(text: str) -> List[float]:
     model = get_embedding_model()
-    # Generate embedding list
+    
     embedding = model.encode(text)
     return embedding.tolist()
 
@@ -151,6 +150,10 @@ class IngestionService:
         """Asynchronously parses, embeds, and indexes a document."""
         db = get_database()
         if db is None:
+            from app.core.database import connect_to_mongo
+            await connect_to_mongo()
+            db = get_database()
+        if db is None:
             logger.error("Database unavailable during ingestion task.")
             return
 
@@ -204,6 +207,19 @@ class IngestionService:
                         
                     # Generate a fallback PDF so side-by-side view works with direct text
                     self.create_pdf_from_text_pages(pages_data, pdf_path)
+
+            # Store file paths immediately so PDF viewing is available
+            await db["documents"].update_one(
+                {"_id": doc_obj_id},
+                {
+                    "$set": {
+                        "storage_path": original_path,
+                        "pdf_storage_path": pdf_path,
+                        "total_pages": len(pages_data),
+                        "updated_at": datetime.now(timezone.utc)
+                    }
+                }
+            )
 
             # Step 3: Embed text and ingest to database & Pinecone
             total_pages = len(pages_data)
